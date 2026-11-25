@@ -1,0 +1,143 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Montreal Ferry Network</title>
+</head>
+<body>
+
+    <h1>Montreal Ferry Network</h1>
+    <h2>Route Management</h2>
+
+    <label for="dock">Current Dock:</label>
+
+    <select id="dock">
+        <option value="dock_1">Dock 1</option>
+        <option value="dock_2">Dock 2</option>
+    </select>
+
+    <button onclick="getRoute()">
+        Fetch Route
+    </button>
+
+    <h3>Assigned Destination:</h3>
+    <p id="destination">Not assigned</p>
+
+    <h3>Route:</h3>
+    <p id="route">No route retrieved</p>
+
+    <script>
+        async function getRoute() {
+            const dock =
+                document.getElementById("dock").value;
+
+            try {
+                const response = await fetch(
+                    `/api/route/${dock}`,
+                    { cache: "no-store" }
+                );
+
+                if (!response.ok) {
+                    throw new Error("Route request failed");
+                }
+
+                const data = await response.json();
+
+                document.getElementById(
+                    "destination"
+                ).textContent = data.destination;
+
+                document.getElementById(
+                    "route"
+                ).textContent = data.route.join(" → ");
+
+            } catch (error) {
+                document.getElementById(
+                    "destination"
+                ).textContent = "Error retrieving route";
+            }
+        }
+
+
+        async function updateStatus() {
+            try {
+                const response = await fetch("/api/status", {
+                    cache: "no-store"
+                });
+
+                if (!response.ok) {
+                    throw new Error("Failed to fetch status");
+                }
+
+                const data = await response.json();
+
+                document.getElementById("live-dock").textContent =
+                    data.current_dock ?? "--";
+
+                document.getElementById("live-destination").textContent =
+                    data.destination ?? "--";
+
+                document.getElementById("live-temperature").textContent =
+                    data.temperature == null
+                        ? "--" : data.temperature + " °C";
+
+                document.getElementById("live-humidity").textContent =
+                    data.humidity == null
+                        ? "--" : data.humidity + " %";
+
+                document.getElementById("live-battery").textContent =
+                    data.battery == null
+                        ? "--" : data.battery + " %";
+
+                let authorization = "PENDING";
+
+                if (data.departure_authorized === true) {
+                    authorization = "APPROVED";
+                } else if (data.departure_authorized === false) {
+                    authorization = "DENIED";
+                }
+
+                document.getElementById("live-authorization")
+                    .textContent = authorization;
+
+                document.getElementById("live-reason").textContent =
+                    data.reason ?? "--";
+
+                const age = data.last_updated
+                    ? Date.now() - Date.parse(data.last_updated)
+                    : Infinity;
+
+                document.getElementById("live-connection").textContent =
+                    age >= 0 && age < 10000
+                        ? "Recent update received"
+                        : "No recent updates";
+
+            } catch (error) {
+                document.getElementById("live-connection")
+                    .textContent = "Server unavailable";
+            }
+        }
+
+        updateStatus();
+        setInterval(updateStatus, 2000);
+
+    </script>
+
+
+    <hr>
+
+    <h2>Live Ferry Status</h2>
+
+    <p>Current Dock: <span id="live-dock">--</span></p>
+    <p>Destination: <span id="live-destination">--</span></p>
+    <p>Temperature: <span id="live-temperature">--</span></p>
+    <p>Humidity: <span id="live-humidity">--</span></p>
+    <p>Battery: <span id="live-battery">--</span></p>
+    <p>Departure: <span id="live-authorization">--</span></p>
+    <p>Reason: <span id="live-reason">--</span></p>
+    <p>Connection: <span id="live-connection">Waiting...</span></p>
+
+
+</body>
+</html>
