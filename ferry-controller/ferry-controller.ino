@@ -1,12 +1,19 @@
+
 #include "include/Navigation.h"
+// #include "include/CloudCommunication.h"
 
 void setup() {
     Serial.begin(115200);
+
     navigationSetup();
-    // Add propulsion setup
+    // cloudSetup();
+
+    // Add propulsion setup later
 }
 
 void loop() {
-    // Add propulsion loop
     navigationLoop();
+    //cloudLoop();
+
+    // Add propulsion loop later
 }
