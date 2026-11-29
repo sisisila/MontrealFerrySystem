@@ -2,7 +2,7 @@
 #include "include/Navigation.h"
 #include <BluetoothSerial.h>
 
-BluetoothSerial SerialBT;
+BluetoothSerial* SerialBT = nullptr;
 
 // Communication settings
 const unsigned long COMMAND_TIMEOUT = 1000;
@@ -70,7 +70,7 @@ void processCommand(String command) {
 
     if (command == "STOP") {
         setNavigationCommand(NavigationCommand::STOP);
-        SerialBT.println("ACK: STOP");
+        SerialBT->println("ACK: STOP");
         return;
     }
 
@@ -90,22 +90,25 @@ void processCommand(String command) {
     }
     else {
         Serial.println("Invalid navigation command");
-        SerialBT.println("ERROR: Unknown command");
+        SerialBT->println("ERROR: Unknown command");
         return;
     }
 
     lastKeepalive = millis();
     setNavigationCommand(newCommand);
 
-    SerialBT.print("ACK: ");
-    SerialBT.println(command);
+    SerialBT->print("ACK: ");
+    SerialBT->println(command);
 }
 
 void navigationSetup() {
+    // Construct Bluetooth only when navigation starts
+    static BluetoothSerial bluetooth;
+    SerialBT = &bluetooth;
 
     currentCommand = NavigationCommand::STOP;
 
-    if (SerialBT.begin("Ferry_ESP32")) {
+    if (SerialBT->begin("Ferry_ESP32")) {
         Serial.println("Bluetooth initialized!");
     } else {
         Serial.println("Bluetooth initialization failed!");
@@ -118,9 +121,9 @@ void navigationSetup() {
 void navigationLoop() {
 
     // Read Bluetooth messages without blocking
-    while (SerialBT.available()) {
+    while (SerialBT->available()) {
 
-        char received = (char)SerialBT.read();
+        char received = (char)SerialBT->read();
 
         if (received == '\n') {
             processCommand(incomingCommand);
@@ -133,7 +136,7 @@ void navigationLoop() {
             } else {
                 incomingCommand = "";
                 setNavigationCommand(NavigationCommand::STOP);
-                SerialBT.println("ERROR: Command too long");
+                SerialBT->println("ERROR: Command too long");
             }
         }
     }

@@ -6,28 +6,27 @@
 
 #include "include/CloudCommunication.h"
 
-// Replace with your Wi-Fi information
-const char* WIFI_SSID = "silam";
-const char* WIFI_PASSWORD = "20042004";
+namespace {
+    // const char* WIFI_SSID = "silam";
+    // const char* WIFI_PASSWORD = "20042004";
+//    const char* WIFI_SSID = "nok-5";
+//    const char* WIFI_PASSWORD = "shambhala";
+      const char* WIFI_SSID = "no (2)";
+      const char* WIFI_PASSWORD = "elif5446";
 
-// Replace with your laptop's IPv4 address
-const char* SERVER_URL =
-    "http://192.168.1.102:5000/api/request-route";
+    const char* SERVER_URL = "http://172.25.160.1:5000/api/request-route";
+//        "http://192.168.1.102:5000/api/request-route";
 
-// Simulated readings for initial testing
-String currentDock = "dock_1";
-float temperature = 8.0;
-float humidity = 45.0;
-int battery = 85;
-
-unsigned long lastRequest = 0;
-const unsigned long REQUEST_INTERVAL = 5000;
+    unsigned long lastRequest = 0;
+    const unsigned long REQUEST_INTERVAL = 5000;
+}
 
 void cloudSetup() {
+    Serial.println("=== FERRY CLOUD TEST ===");
+    Serial.flush();
+
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-    Serial.print("Connecting to Wi-Fi");
 
     unsigned long start = millis();
 
@@ -37,12 +36,16 @@ void cloudSetup() {
         Serial.print(".");
     }
 
+    Serial.println();
+
     if (WiFi.status() == WL_CONNECTED) {
-        Serial.println("\nWi-Fi connected!");
+        Serial.println("Wi-Fi connected!");
         Serial.println(WiFi.localIP());
     } else {
-        Serial.println("\nWi-Fi connection failed");
+        Serial.println("Wi-Fi failed.");
     }
+
+    lastRequest = millis();
 }
 
 void cloudLoop() {
@@ -53,7 +56,7 @@ void cloudLoop() {
     lastRequest = millis();
 
     if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("Wi-Fi disconnected; no authorization");
+        Serial.println("Wi-Fi disconnected");
         return;
     }
 
@@ -68,29 +71,34 @@ void cloudLoop() {
     http.setTimeout(3000);
     http.addHeader("Content-Type", "application/json");
 
-    StaticJsonDocument<256> payload; 
-    payload["current_dock"] = currentDock;
-    payload["temperature"] = temperature;
-    payload["humidity"] = humidity;
-    payload["battery"] = battery;
+    StaticJsonDocument<256> payload;
+
+    payload["current_dock"] = "dock_1";
+    payload["temperature"] = 8.0;
+    payload["humidity"] = 45.0;
+    payload["battery"] = 85;
 
     String body;
     serializeJson(payload, body);
 
-    Serial.println("\nSending data to Flask:");
+    Serial.println("Sending request:");
     Serial.println(body);
 
     int statusCode = http.POST(body);
 
+    Serial.print("HTTP status: ");
+    Serial.println(statusCode);
+
     if (statusCode == 200) {
         String response = http.getString();
 
-        DynamicJsonDocument result(512);
-        DeserializationError error =
-            deserializeJson(result, response);
+        Serial.println("Server response:");
+        Serial.println(response);
 
-        if (error) {
-            Serial.println("Invalid server response");
+        DynamicJsonDocument result(512);
+
+        if (deserializeJson(result, response)) {
+            Serial.println("Invalid JSON response");
         } else {
             bool approved =
                 result["departure_authorized"] | false;
@@ -99,24 +107,9 @@ void cloudLoop() {
                 approved ? "Departure APPROVED"
                          : "Departure DENIED"
             );
-
-            if (approved) {
-                const char* destination =
-                    result["destination"] | "Unknown";
-
-                Serial.print("Destination: ");
-                Serial.println(destination);
-            } else {
-                const char* reason =
-                    result["reason"] | "Unknown";
-
-                Serial.print("Reason: ");
-                Serial.println(reason);
-            }
         }
     } else {
-        Serial.print("HTTP error: ");
-        Serial.println(statusCode);
+        Serial.println(http.errorToString(statusCode));
     }
 
     http.end();
