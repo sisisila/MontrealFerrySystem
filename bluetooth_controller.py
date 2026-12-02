@@ -1,9 +1,8 @@
-
 import time
 import pygame
 import serial
 
-BLUETOOTH_PORT = "COM4"
+BLUETOOTH_PORT = "COM8"
 BAUD_RATE = 115200
 HEARTBEAT_INTERVAL = 0.25
 
@@ -155,7 +154,7 @@ def main():
             BLUETOOTH_PORT,
             BAUD_RATE,
             timeout=0,
-            write_timeout=0.25,
+            write_timeout=3,
         )
 
         print("Connected to ferry ESP32!")

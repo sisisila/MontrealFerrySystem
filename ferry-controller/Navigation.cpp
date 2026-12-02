@@ -1,68 +1,221 @@
 
 #include "include/Navigation.h"
-#include <BluetoothSerial.h>
 
-BluetoothSerial* SerialBT = nullptr;
+#include <Arduino.h>
+#include <BLEDevice.h>
+#include <BLEServer.h>
+#include <BLEUtils.h>
+#include <BLE2902.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <string>
 
-// Communication settings
+// Same BLE UART UUIDs as your previous lab
+#define SERVICE_UUID "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
+#define RX_UUID "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
+#define TX_UUID "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+
+// IR obstacle detection
+const int IR_SENSOR = 34;
+const int OBSTACLE_THRESHOLD = 1500;
+const int CLEAR_THRESHOLD = 1350;
+const unsigned long IR_INTERVAL = 20;
+const int REQUIRED_SAMPLES = 3;
+
+// Heartbeat timeout for plain-text BLE controller.
+// Bluefruit buttons do not transmit heartbeats, so their
+// movement is limited to 3 seconds per press.
 const unsigned long COMMAND_TIMEOUT = 1000;
+const unsigned long BLUEFRUIT_TIMEOUT = 3000;
 
-// Current movement state
-NavigationCommand currentCommand =
-    NavigationCommand::STOP;
-
+unsigned long lastIRReading = 0;
 unsigned long lastKeepalive = 0;
 
-// Incoming Bluetooth command buffer
-String incomingCommand = "";
+int obstacleSamples = 0;
+int clearSamples = 0;
+bool obstacleDetected = false;
+bool bluefruitCommand = false;
 
-// Convert command to readable text
+NavigationCommand currentCommand = NavigationCommand::STOP;
+
+BLEServer* bleServer = nullptr;
+BLECharacteristic* txCharacteristic = nullptr;
+bool bleConnected = false;
+
+// BLE callbacks run separately from the main Arduino loop.
+// Queue commands so navigationLoop processes them safely.
+struct BLEMessage {
+    char text[24];
+    bool fromBluefruit;
+};
+
+QueueHandle_t commandQueue = nullptr;
+
 const char* commandToString(NavigationCommand command) {
     switch (command) {
-        case NavigationCommand::FORWARD:
-            return "FORWARD";
-        case NavigationCommand::BACKWARD:
-            return "BACKWARD";
-        case NavigationCommand::LEFT:
-            return "LEFT";
-        case NavigationCommand::RIGHT:
-            return "RIGHT";
-        default:
-            return "STOP";
+        case NavigationCommand::FORWARD: return "FORWARD";
+        case NavigationCommand::BACKWARD: return "BACKWARD";
+        case NavigationCommand::LEFT: return "LEFT";
+        case NavigationCommand::RIGHT: return "RIGHT";
+        default: return "STOP";
     }
 }
 
-// Update the navigation state
-void setNavigationCommand(NavigationCommand command) {
+void sendBLEStatus(const String& message) {
+    Serial.println(message);
 
-    if (currentCommand == command) {
-        return;
+    if (bleConnected && txCharacteristic != nullptr) {
+        txCharacteristic->setValue(message.c_str());
+        txCharacteristic->notify();
     }
+}
+
+void setNavigationCommand(NavigationCommand command) {
+    if (currentCommand == command) return;
 
     currentCommand = command;
 
     Serial.print("Navigation state: ");
     Serial.println(commandToString(currentCommand));
 
-    // MOTOR INTEGRATION LATER:
-    //
-    // Forward  -> propulsionForward()
-    // Backward -> propulsionBackward()
-    // Left     -> propulsionLeft()
-    // Right    -> propulsionRight()
-    // Stop     -> propulsionStop()
+    // TODO: Connect to teammate's propulsion functions.
+    // STOP must physically stop the motors.
 }
 
-// Process incoming Bluetooth messages
-void processCommand(String command) {
+void queueCommand(const char* command, bool fromBluefruit) {
+    if (commandQueue == nullptr) return;
 
+    BLEMessage message = {};
+    strncpy(message.text, command, sizeof(message.text) - 1);
+    message.fromBluefruit = fromBluefruit;
+
+    // If the queue is full, fail safe by queuing STOP.
+    if (xQueueSend(commandQueue, &message, 0) != pdTRUE) {
+        xQueueReset(commandQueue);
+
+        BLEMessage stopMessage = {};
+        strcpy(stopMessage.text, "STOP");
+        xQueueSend(commandQueue, &stopMessage, 0);
+    }
+}
+
+// BLE receives messages from the phone or computer.
+class ControllerCallbacks : public BLECharacteristicCallbacks {
+    void onWrite(BLECharacteristic* characteristic) override {
+        std::string data = characteristic->getValue();
+
+        if (data.empty()) return;
+
+        // Bluefruit Connect controller packets:
+        // !B51 = UP pressed
+        // !B50 = UP released
+        if (data.size() >= 4 &&
+            data[0] == '!' &&
+            data[1] == 'B') {
+
+            char button = data[2];
+            char action = data[3];
+
+            if (action == '0') {
+                // Release any directional button -> STOP
+                if (button >= '5' && button <= '8') {
+                    queueCommand("STOP", true);
+                }
+                return;
+            }
+
+            if (action != '1') return;
+
+            switch (button) {
+                case '5': queueCommand("FORWARD", true); break;
+                case '6': queueCommand("BACKWARD", true); break;
+                case '7': queueCommand("LEFT", true); break;
+                case '8': queueCommand("RIGHT", true); break;
+                case '1': queueCommand("STOP", true); break;
+            }
+
+            return;
+        }
+
+        // Also support ordinary BLE text commands:
+        // FORWARD, BACKWARD, LEFT, RIGHT, STOP, HB
+        String command = String(data.c_str());
+        command.trim();
+        command.toUpperCase();
+
+        queueCommand(command.c_str(), false);
+    }
+};
+
+class FerryServerCallbacks : public BLEServerCallbacks {
+    void onConnect(BLEServer* server) override {
+        bleConnected = true;
+        Serial.println("BLE client connected!");
+    }
+
+    void onDisconnect(BLEServer* server) override {
+        bleConnected = false;
+        Serial.println("BLE client disconnected!");
+
+        // Discard old commands, ensuring STOP is processed.
+        if (commandQueue != nullptr) {
+            xQueueReset(commandQueue);
+            queueCommand("STOP", false);
+        }
+
+        BLEDevice::startAdvertising();
+    }
+};
+
+void checkObstacle() {
+    unsigned long now = millis();
+
+    if (now - lastIRReading < IR_INTERVAL) return;
+    lastIRReading = now;
+
+    int sensorValue = analogRead(IR_SENSOR);
+
+    if (!obstacleDetected) {
+        if (sensorValue > OBSTACLE_THRESHOLD)
+            obstacleSamples++;
+        else
+            obstacleSamples = 0;
+
+        if (obstacleSamples >= REQUIRED_SAMPLES) {
+            obstacleDetected = true;
+            obstacleSamples = 0;
+            clearSamples = 0;
+
+            Serial.print("Obstacle detected! IR: ");
+            Serial.println(sensorValue);
+
+            setNavigationCommand(NavigationCommand::STOP);
+            sendBLEStatus("STOP: Obstacle detected");
+        }
+    } else {
+        if (sensorValue < CLEAR_THRESHOLD)
+            clearSamples++;
+        else
+            clearSamples = 0;
+
+        if (clearSamples >= REQUIRED_SAMPLES) {
+            obstacleDetected = false;
+            clearSamples = 0;
+            obstacleSamples = 0;
+
+            sendBLEStatus("Obstacle cleared");
+            // Do not restart movement automatically.
+        }
+    }
+}
+
+void processCommand(String command, bool fromBluefruit) {
     command.trim();
     command.toUpperCase();
 
     if (command == "HB") {
-        // Refresh watchdog only for a valid active session.
-        // A heartbeat alone never initiates movement.
-        if (currentCommand != NavigationCommand::STOP) {
+        if (currentCommand != NavigationCommand::STOP &&
+            !bluefruitCommand) {
             lastKeepalive = millis();
         }
         return;
@@ -70,85 +223,119 @@ void processCommand(String command) {
 
     if (command == "STOP") {
         setNavigationCommand(NavigationCommand::STOP);
-        SerialBT->println("ACK: STOP");
+        bluefruitCommand = false;
+        sendBLEStatus("ACK: STOP");
         return;
     }
 
     NavigationCommand newCommand;
 
-    if (command == "FORWARD") {
+    if (command == "FORWARD")
         newCommand = NavigationCommand::FORWARD;
-    }
-    else if (command == "BACKWARD") {
+    else if (command == "BACKWARD")
         newCommand = NavigationCommand::BACKWARD;
-    }
-    else if (command == "LEFT") {
+    else if (command == "LEFT")
         newCommand = NavigationCommand::LEFT;
-    }
-    else if (command == "RIGHT") {
+    else if (command == "RIGHT")
         newCommand = NavigationCommand::RIGHT;
-    }
     else {
-        Serial.println("Invalid navigation command");
-        SerialBT->println("ERROR: Unknown command");
+        sendBLEStatus("ERROR: Unknown command");
         return;
     }
 
+    if (obstacleDetected) {
+        setNavigationCommand(NavigationCommand::STOP);
+        sendBLEStatus("ERROR: Obstacle detected");
+        return;
+    }
+
+    bluefruitCommand = fromBluefruit;
     lastKeepalive = millis();
     setNavigationCommand(newCommand);
 
-    SerialBT->print("ACK: ");
-    SerialBT->println(command);
+    sendBLEStatus("ACK: " + command);
 }
 
 void navigationSetup() {
-    // Construct Bluetooth only when navigation starts
-    static BluetoothSerial bluetooth;
-    SerialBT = &bluetooth;
+    pinMode(IR_SENSOR, INPUT);
+    analogReadResolution(12);
+
+    Serial.println("IR obstacle sensor initialized");
 
     currentCommand = NavigationCommand::STOP;
 
-    if (SerialBT->begin("Ferry_ESP32")) {
-        Serial.println("Bluetooth initialized!");
-    } else {
-        Serial.println("Bluetooth initialization failed!");
+    commandQueue = xQueueCreate(16, sizeof(BLEMessage));
+
+    if (commandQueue == nullptr) {
+        Serial.println("ERROR: BLE command queue failed!");
+        return;
     }
 
-    Serial.println("Navigation controller ready");
+    BLEDevice::init("Ferry_ESP32_BLE");
+
+    bleServer = BLEDevice::createServer();
+    bleServer->setCallbacks(new FerryServerCallbacks());
+
+    BLEService* service =
+        bleServer->createService(SERVICE_UUID);
+
+    BLECharacteristic* rx =
+        service->createCharacteristic(
+            RX_UUID,
+            BLECharacteristic::PROPERTY_WRITE |
+            BLECharacteristic::PROPERTY_WRITE_NR
+        );
+
+    rx->setCallbacks(new ControllerCallbacks());
+
+    txCharacteristic =
+        service->createCharacteristic(
+            TX_UUID,
+            BLECharacteristic::PROPERTY_NOTIFY
+        );
+
+    txCharacteristic->addDescriptor(new BLE2902());
+
+    service->start();
+
+    BLEAdvertising* advertising =
+        BLEDevice::getAdvertising();
+
+    advertising->addServiceUUID(SERVICE_UUID);
+    advertising->setScanResponse(true);
+    advertising->start();
+
+    Serial.println("BLE controller ready!");
+    Serial.println("Waiting for phone...");
     Serial.println("Current state: STOP");
 }
 
 void navigationLoop() {
+    checkObstacle();
 
-    // Read Bluetooth messages without blocking
-    while (SerialBT->available()) {
+    if (commandQueue == nullptr) return;
 
-        char received = (char)SerialBT->read();
+    // Consume pending BLE commands.
+    BLEMessage message;
 
-        if (received == '\n') {
-            processCommand(incomingCommand);
-            incomingCommand = "";
-        }
-        else if (received != '\r') {
-            // Limit incoming message length
-            if (incomingCommand.length() < 24) {
-                incomingCommand += received;
-            } else {
-                incomingCommand = "";
-                setNavigationCommand(NavigationCommand::STOP);
-                SerialBT->println("ERROR: Command too long");
-            }
-        }
+    while (xQueueReceive(commandQueue, &message, 0) == pdTRUE) {
+        processCommand(
+            String(message.text),
+            message.fromBluefruit
+        );
     }
 
-    // Stop if communication is lost
-    if (currentCommand != NavigationCommand::STOP &&
-        millis() - lastKeepalive > COMMAND_TIMEOUT) {
+    // Stop navigation if commands/heartbeats stop arriving.
+    if (currentCommand != NavigationCommand::STOP) {
+        unsigned long timeout =
+            bluefruitCommand
+                ? BLUEFRUIT_TIMEOUT
+                : COMMAND_TIMEOUT;
 
-        Serial.println("Communication timeout!");
-        Serial.println("Stopping navigation");
-
-        setNavigationCommand(NavigationCommand::STOP);
+        if (millis() - lastKeepalive > timeout) {
+            setNavigationCommand(NavigationCommand::STOP);
+            sendBLEStatus("STOP: Communication timeout");
+        }
     }
 }
 
