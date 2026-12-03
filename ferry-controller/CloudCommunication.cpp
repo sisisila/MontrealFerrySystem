@@ -17,7 +17,7 @@ namespace {
     const char* SERVER_URL =
         "http://192.168.1.102:5000/api/request-route";
 
-    constexpr uint8_t DHT_PIN = 13;
+    constexpr uint8_t DHT_PIN = 27;
     DHT dht(DHT_PIN, DHT11);
 
     // Only accessed by the main Arduino loop.
