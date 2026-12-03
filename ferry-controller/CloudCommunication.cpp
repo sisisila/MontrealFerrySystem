@@ -4,50 +4,151 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <DHT.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <freertos/queue.h>
+#include <new>
 
 #include "include/CloudCommunication.h"
+#include "include/Secrets.h"
+
 
 namespace {
-     const char* WIFI_SSID = "silam";
-     const char* WIFI_PASSWORD = "20042004";
-//    const char* WIFI_SSID = "nok-5";
-//    const char* WIFI_PASSWORD = "shambhala";
-//      const char* WIFI_SSID = "no (2)";
-//      const char* WIFI_PASSWORD = "elif5446";
+    const char* SERVER_URL =
+        "http://192.168.1.102:5000/api/request-route";
 
-    const char* SERVER_URL = "http://192.168.1.102:5000/api/request-route";
-
-    unsigned long lastRequest = 0;
-    const unsigned long REQUEST_INTERVAL = 5000;
-
-    // TEMP SENSOR
-    // DHT11 sensor configuration
     constexpr uint8_t DHT_PIN = 13;
-    constexpr uint8_t DHT_TYPE = DHT11;
+    DHT dht(DHT_PIN, DHT11);
 
-    DHT dht(DHT_PIN, DHT_TYPE);
+    // Only accessed by the main Arduino loop.
+    DepartureState departureState = DepartureState::DOCKED;
+    bool requestInFlight = false;
+    uint32_t requestGeneration = 0;
+
+    struct CheckResult {
+        uint32_t generation;
+        bool success;
+        bool approved;
+        int httpStatus;
+        char reason[96];
+    };
+
+    QueueHandle_t resultQueue = nullptr;
+
+    void departureTask(void* argument) {
+        uint32_t generation = *(uint32_t*)argument;
+        delete (uint32_t*)argument;
+
+        CheckResult result = {};
+        result.generation = generation;
+        result.httpStatus = -1;
+
+        float temperature = dht.readTemperature();
+        float humidity = dht.readHumidity();
+
+        if (isnan(temperature) || isnan(humidity)) {
+            snprintf(result.reason, sizeof(result.reason),
+                     "DHT11 reading failed");
+        }
+        else if (WiFi.status() != WL_CONNECTED) {
+            snprintf(result.reason, sizeof(result.reason),
+                     "Wi-Fi unavailable");
+        }
+        else {
+            WiFiClient client;
+            HTTPClient http;
+
+            http.setConnectTimeout(3000);
+            http.setTimeout(3000);
+
+            if (http.begin(client, SERVER_URL)) {
+                http.addHeader(
+                    "Content-Type", "application/json"
+                );
+
+                StaticJsonDocument<256> payload;
+                payload["current_dock"] = "dock_1";
+                payload["temperature"] = temperature;
+                payload["humidity"] = humidity;
+                payload["battery"] = 85;
+
+                String body;
+                serializeJson(payload, body);
+
+                Serial.println("Departure safety check:");
+                Serial.println(body);
+
+                int code = http.POST(body);
+                result.httpStatus = code;
+
+                if (code == 200) {
+                    String response = http.getString();
+                    DynamicJsonDocument doc(512);
+
+                    if (!deserializeJson(doc, response) &&
+                        doc["departure_authorized"].is<bool>()) {
+
+                        result.success = true;
+                        result.approved =
+                            doc["departure_authorized"].as<bool>();
+
+                        String reason =
+                            doc["reason"] | "No reason given";
+
+                        snprintf(
+                            result.reason,
+                            sizeof(result.reason),
+                            "%s",
+                            reason.c_str()
+                        );
+                    } else {
+                        snprintf(
+                            result.reason,
+                            sizeof(result.reason),
+                            "Invalid server response"
+                        );
+                    }
+                } else {
+                    snprintf(
+                        result.reason,
+                        sizeof(result.reason),
+                        "HTTP status: %d", code
+                    );
+                }
+
+                http.end();
+            } else {
+                snprintf(
+                    result.reason,
+                    sizeof(result.reason),
+                    "HTTP initialization failed"
+                );
+            }
+        }
+
+        if (resultQueue != nullptr) {
+            xQueueOverwrite(resultQueue, &result);
+        }
+
+        vTaskDelete(nullptr);
+    }
 }
 
 void cloudSetup() {
-    Serial.println("=== FERRY CLOUD TEST ===");
-    Serial.flush();
+    Serial.println("=== FERRY CLOUD SETUP ===");
 
-    // Initialize temperature sensor
     dht.begin();
-    Serial.println("DHT11 initialized!");
+    Serial.println("DHT11 initialized");
 
-    // Initialize wifi (home or hotspot)
+    resultQueue = xQueueCreate(1, sizeof(CheckResult));
+
+    if (resultQueue == nullptr) {
+        Serial.println("Cloud result queue failed!");
+        return;
+    }
+
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-    // Initialize school wifi
-//    WiFi.mode(WIFI_STA);
-//    WiFi.begin(
-//      ssid,
-//      WPA2_AUTH_PEAP,
-//      eapIdentity,
-//      eapUsername,
-//      eapPassword
-//    );
 
     unsigned long start = millis();
 
@@ -63,114 +164,100 @@ void cloudSetup() {
         Serial.println("Wi-Fi connected!");
         Serial.println(WiFi.localIP());
     } else {
-        Serial.println("Wi-Fi failed.");
+        Serial.println("Wi-Fi unavailable");
     }
 
-    
-    WiFiClient testClient;
-    
-    Serial.println("Testing TCP connection to laptop...");
-    
-    bool connected = testClient.connect(
-        IPAddress(172, 20, 10, 7),
-        5000,
-        3000
+    Serial.println("Departure authorization: LOCKED");
+}
+
+bool requestDepartureCheck() {
+    // Already approved for this trip.
+    if (departureState == DepartureState::APPROVED)
+        return false;
+
+    // Prevent duplicate or overlapping requests.
+    if (departureState == DepartureState::CHECKING ||
+        requestInFlight || resultQueue == nullptr)
+        return false;
+
+    departureState = DepartureState::CHECKING;
+    requestGeneration++;
+
+    uint32_t* generation =
+        new (std::nothrow) uint32_t(requestGeneration);
+
+    if (generation == nullptr) {
+        departureState = DepartureState::ERROR;
+        return false;
+    }
+
+    requestInFlight = true;
+
+    BaseType_t created = xTaskCreate(
+        departureTask,
+        "DepartureCheck",
+        8192,
+        generation,
+        1,
+        nullptr
     );
-    
-    if (connected) {
-        Serial.println("TCP CONNECTION SUCCESS!");
-        testClient.stop();
-    } else {
-        Serial.println("TCP CONNECTION FAILED!");
+
+    if (created != pdPASS) {
+        delete generation;
+        requestInFlight = false;
+        departureState = DepartureState::ERROR;
+        return false;
     }
 
-
-    lastRequest = millis();
+    Serial.println("Checking departure conditions...");
+    return true;
 }
 
 void cloudLoop() {
-    if (millis() - lastRequest < REQUEST_INTERVAL) {
-        return;
-    }
+    if (resultQueue == nullptr) return;
 
-    lastRequest = millis();
+    CheckResult result;
 
-    if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("Wi-Fi disconnected");
-        return;
-    }
+    if (xQueueReceive(resultQueue, &result, 0) == pdTRUE) {
+        requestInFlight = false;
 
-    WiFiClient client;
-    HTTPClient http;
+        // Ignore a result if the ferry was marked docked
+        // while its HTTP request was running.
+        if (result.generation != requestGeneration ||
+            departureState != DepartureState::CHECKING)
+            return;
 
-    if (!http.begin(client, SERVER_URL)) {
-        Serial.println("HTTP initialization failed");
-        return;
-    }
+        Serial.print("Cloud response: ");
+        Serial.println(result.reason);
 
-    http.setTimeout(3000);
-    http.addHeader("Content-Type", "application/json");
-
-    StaticJsonDocument<256> payload;
-
-    float temperature = dht.readTemperature();
-    float humidity = dht.readHumidity();
-
-    // Validation check
-    if (isnan(temperature) || isnan(humidity)) {
-      Serial.println("DHT11 reading failed!");
-      Serial.println("Request not sent: invalid sensor data");
-      return;
-    }
-
-    // TO DO!: DELETE LATER!!!
-    Serial.print("Temperature: ");
-    Serial.print(temperature);
-    Serial.println(" C");
-    
-    Serial.print("Humidity: ");
-    Serial.print(humidity);
-    Serial.println(" %");
-
-    // DATA GETTING SENT TO SERVER
-    payload["current_dock"] = "dock_1";
-    payload["temperature"] = temperature;
-    payload["humidity"] = humidity;
-    payload["battery"] = 85;
-
-    String body;
-    serializeJson(payload, body);
-
-    Serial.println("Sending request:");
-    Serial.println(body);
-
-    int statusCode = http.POST(body);
-
-    Serial.print("HTTP status: ");
-    Serial.println(statusCode);
-
-    if (statusCode == 200) {
-        String response = http.getString();
-
-        Serial.println("Server response:");
-        Serial.println(response);
-
-        DynamicJsonDocument result(512);
-
-        if (deserializeJson(result, response)) {
-            Serial.println("Invalid JSON response");
-        } else {
-            bool approved =
-                result["departure_authorized"] | false;
-
-            Serial.println(
-                approved ? "Departure APPROVED"
-                         : "Departure DENIED"
-            );
+        if (!result.success) {
+            departureState = DepartureState::ERROR;
+            Serial.println("Departure check FAILED");
         }
-    } else {
-        Serial.println(http.errorToString(statusCode));
+        else if (result.approved) {
+            departureState = DepartureState::APPROVED;
+            Serial.println("Departure APPROVED");
+        }
+        else {
+            departureState = DepartureState::DENIED;
+            Serial.println("Departure DENIED");
+        }
     }
+}
 
-    http.end();
+void resetDepartureCheck() {
+    // Invalidate any pending server response.
+    requestGeneration++;
+    departureState = DepartureState::DOCKED;
+
+    Serial.println("Ferry docked");
+    Serial.println("Departure authorization reset");
+}
+
+DepartureState getDepartureState() {
+    return departureState;
+}
+
+bool isDepartureAuthorized() {
+    return departureState == DepartureState::APPROVED;
 }

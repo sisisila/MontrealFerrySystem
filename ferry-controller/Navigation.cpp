@@ -10,6 +10,8 @@
 #include <freertos/queue.h>
 #include <string>
 
+#include "include/CloudCommunication.h"
+
 // Same BLE UART UUIDs as your previous lab
 #define SERVICE_UUID "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define RX_UUID "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -126,12 +128,29 @@ class ControllerCallbacks : public BLECharacteristicCallbacks {
 
             if (action != '1') return;
 
+            
             switch (button) {
-                case '5': queueCommand("FORWARD", true); break;
-                case '6': queueCommand("BACKWARD", true); break;
-                case '7': queueCommand("LEFT", true); break;
-                case '8': queueCommand("RIGHT", true); break;
-                case '1': queueCommand("STOP", true); break;
+                case '1':
+                    queueCommand("STOP", true);
+                    break;
+                case '2':
+                    queueCommand("DEPART", true);
+                    break;
+                case '3':
+                    queueCommand("DOCKED", true);
+                    break;
+                case '5':
+                    queueCommand("FORWARD", true);
+                    break;
+                case '6':
+                    queueCommand("BACKWARD", true);
+                    break;
+                case '7':
+                    queueCommand("LEFT", true);
+                    break;
+                case '8':
+                    queueCommand("RIGHT", true);
+                    break;
             }
 
             return;
@@ -212,6 +231,36 @@ void checkObstacle() {
 void processCommand(String command, bool fromBluefruit) {
     command.trim();
     command.toUpperCase();
+ 
+    // Request departure authorization once per trip
+    if (command == "DEPART") {
+        if (isDepartureAuthorized()) {
+            sendBLEStatus("Already approved for this trip");
+        }
+        else if (getDepartureState() ==
+                 DepartureState::CHECKING) {
+            sendBLEStatus("Departure check in progress");
+        }
+        else if (requestDepartureCheck()) {
+            sendBLEStatus("Checking departure safety...");
+        }
+        else {
+            sendBLEStatus("ERROR: Cannot start safety check");
+        }
+        return;
+    }
+    
+    // Operator confirms arrival at the dock
+    if (command == "DOCKED") {
+        setNavigationCommand(NavigationCommand::STOP);
+        bluefruitCommand = false;
+    
+        resetDepartureCheck();
+    
+        sendBLEStatus("Docked: Movement locked");
+        return;
+    }
+
 
     if (command == "HB") {
         if (currentCommand != NavigationCommand::STOP &&
@@ -240,6 +289,15 @@ void processCommand(String command, bool fromBluefruit) {
         newCommand = NavigationCommand::RIGHT;
     else {
         sendBLEStatus("ERROR: Unknown command");
+        return;
+    }
+  
+    // Reject movement until Flask approves departure.
+    if (!isDepartureAuthorized()) {
+        setNavigationCommand(NavigationCommand::STOP);
+        sendBLEStatus(
+            "ERROR: Departure not authorized"
+        );
         return;
     }
 
@@ -312,6 +370,36 @@ void navigationSetup() {
 
 void navigationLoop() {
     checkObstacle();
+
+    
+    // Track changes to cloud authorization.
+    static DepartureState previousState =
+        DepartureState::DOCKED;
+    
+    DepartureState state = getDepartureState();
+    
+    if (state != previousState) {
+        previousState = state;
+    
+        if (state == DepartureState::APPROVED) {
+            sendBLEStatus("Departure APPROVED");
+        }
+        else if (state == DepartureState::DENIED) {
+            setNavigationCommand(NavigationCommand::STOP);
+            sendBLEStatus("Departure DENIED");
+        }
+        else if (state == DepartureState::ERROR) {
+            setNavigationCommand(NavigationCommand::STOP);
+            sendBLEStatus("Departure check FAILED");
+        }
+    }
+    
+    // Additional safeguard against movement without approval.
+    if (!isDepartureAuthorized() &&
+        currentCommand != NavigationCommand::STOP) {
+        setNavigationCommand(NavigationCommand::STOP);
+    }
+
 
     if (commandQueue == nullptr) return;
 
