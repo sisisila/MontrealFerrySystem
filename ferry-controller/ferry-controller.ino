@@ -25,56 +25,54 @@ void OnDataRecv(
     const uint8_t *incomingData,
     int len)
 {
+    Serial.println("MESSAGE RECEIVED!");
+
+    Serial.print("Message length: ");
+    Serial.println(len);
+
     if (len != sizeof(receivedData))
     {
+        Serial.println("Invalid message size");
         return;
     }
 
     memcpy(&receivedData, incomingData, sizeof(receivedData));
 
-    switch (receivedData.command)
-    {
-    case START_DOCKING:
-        Serial.println("Received START_DOCKING command");
-        startAutomatedDocking();
-        break;
-
-    case DOCKING:
-        Serial.println("Received DOCKING command");
-        stopMotors();
-        break;
-
-    case START_LEAVING:
-        Serial.println("Received START_LEAVING command");
-        restoreNormalDriving();
-        break;
-
-    case DRIVING_MODE:
-        Serial.println("Received DRIVING_MODE command");
-        restoreNormalDriving();
-        break;
-    }
+    Serial.print("Received command: ");
+    Serial.println(receivedData.command);
 }
 
 void initializeESPNow()
 {
-
-    // Set ESP32 to Wi-Fi station mode
     WiFi.mode(WIFI_STA);
+    WiFi.disconnect();
 
-    // Initialize ESP-NOW
+    esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+
+    Serial.print("Receiver MAC: ");
+    Serial.println(WiFi.macAddress());
+
+    Serial.print("WiFi channel: ");
+    Serial.println(WiFi.channel());
+
     if (esp_now_init() != ESP_OK)
     {
         Serial.println("ESP-NOW initialization failed!");
         return;
     }
 
-    Serial.println("ESP-NOW initialized successfully!");
+    Serial.println("ESP-NOW initialized!");
 
-    // Register callback to receive messages
-    esp_now_register_recv_cb(OnDataRecv);
+    esp_err_t result = esp_now_register_recv_cb(OnDataRecv);
 
-    Serial.println("ESP-NOW receiver ready!");
+    if (result == ESP_OK)
+    {
+        Serial.println("Receive callback registered!");
+    }
+    else
+    {
+        Serial.println("Callback registration failed!");
+    }
 }
 
 void setup()
