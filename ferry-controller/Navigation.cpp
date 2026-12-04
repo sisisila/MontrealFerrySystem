@@ -129,13 +129,16 @@ class ControllerCallbacks : public BLECharacteristicCallbacks {
             
             switch (button) {
                 case '1':
-                    queueCommand("STOP", true);
+                    queueCommand("SPEED_DOWN", true);
                     break;
                 case '2':
                     queueCommand("DEPART", true);
                     break;
                 case '3':
                     queueCommand("DOCKED", true);
+                    break;
+                case '4':
+                    queueCommand("SPEED_UP", true);
                     break;
                 case '5':
                     queueCommand("FORWARD", true);
@@ -272,6 +275,32 @@ void processCommand(String command, bool fromBluefruit) {
         setNavigationCommand(NavigationCommand::STOP);
         bluefruitCommand = false;
         sendBLEStatus("ACK: STOP");
+        return;
+    }
+
+    // SPEED OPTIONS
+    if (command == "+" || command == "SPEED_UP") {
+        if (!isDepartureAuthorized() || obstacleDetected) {
+            sendBLEStatus("ERROR: Speed increase blocked");
+            return;
+        }
+
+        increaseSpeed();
+
+        sendBLEStatus(
+            String("PWM: ") + getMotorSpeed()
+        );
+
+        return;
+    }
+
+    if (command == "-" || command == "SPEED_DOWN") {
+        decreaseSpeed();
+
+        sendBLEStatus(
+            String("PWM: ") + getMotorSpeed()
+        );
+
         return;
     }
 

@@ -10,5 +10,6 @@ void stopMotors();
 
 void increaseSpeed();
 void decreaseSpeed();
+int getMotorSpeed();
 
 #endif

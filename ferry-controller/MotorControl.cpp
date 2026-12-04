@@ -146,3 +146,7 @@ void decreaseSpeed() {
     motorSpeed = max(motorSpeed - speedStep, 0);
     updateMovement();
 }
+
+int getMotorSpeed() {
+    return motorSpeed;
+}
