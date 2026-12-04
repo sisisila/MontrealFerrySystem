@@ -11,6 +11,7 @@
 #include <string>
 
 #include "include/CloudCommunication.h"
+#include "include/MotorControl.h"
 
 // Same BLE UART UUIDs as your previous lab
 #define SERVICE_UUID "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -28,7 +29,7 @@ const int REQUIRED_SAMPLES = 3;
 // Bluefruit buttons do not transmit heartbeats, so their
 // movement is limited to 3 seconds per press.
 const unsigned long COMMAND_TIMEOUT = 1000;
-const unsigned long BLUEFRUIT_TIMEOUT = 3000;
+const unsigned long BLUEFRUIT_TIMEOUT = 10000;
 
 unsigned long lastIRReading = 0;
 unsigned long lastKeepalive = 0;
@@ -73,15 +74,12 @@ void sendBLEStatus(const String& message) {
 }
 
 void setNavigationCommand(NavigationCommand command) {
-    if (currentCommand == command) return;
-
     currentCommand = command;
+
+    setMotorDirection(command);
 
     Serial.print("Navigation state: ");
     Serial.println(commandToString(currentCommand));
-
-    // TODO: Connect to teammate's propulsion functions.
-    // STOP must physically stop the motors.
 }
 
 void queueCommand(const char* command, bool fromBluefruit) {
