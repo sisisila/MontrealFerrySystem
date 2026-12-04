@@ -8,14 +8,19 @@
 #include <freertos/task.h>
 #include <freertos/queue.h>
 #include <new>
+#include <WiFiClientSecure.h>
 
 #include "include/CloudCommunication.h"
 #include "include/Secrets.h"
 
 
 namespace {
-    const char* SERVER_URL =
-        "http://192.168.1.102:5000/api/request-route";
+    // From home
+//    const char* SERVER_URL =
+//        "http://192.168.1.102:5000/api/request-route";
+   // Deployed
+   const char* SERVER_URL =
+    "https://montrealferrysystem.onrender.com/api/request-route";
 
     constexpr uint8_t DHT_PIN = 27;
     DHT dht(DHT_PIN, DHT11);
@@ -55,7 +60,11 @@ namespace {
                      "Wi-Fi unavailable");
         }
         else {
-            WiFiClient client;
+            Serial.print("Free heap before HTTPS: ");
+            Serial.println(ESP.getFreeHeap());
+            WiFiClientSecure client;
+            client.setInsecure();
+            
             HTTPClient http;
 
             http.setConnectTimeout(3000);
@@ -80,9 +89,23 @@ namespace {
 
                 int code = http.POST(body);
                 result.httpStatus = code;
-
+                
+                Serial.print("HTTP status: ");
+                Serial.println(code);
+                
+                String response = "";
+                
+                if (code > 0) {
+                    response = http.getString();
+                
+                    Serial.println("Server response:");
+                    Serial.println(response);
+                } else {
+                    Serial.print("HTTP error: ");
+                    Serial.println(http.errorToString(code));
+                }
+                
                 if (code == 200) {
-                    String response = http.getString();
                     DynamicJsonDocument doc(512);
 
                     if (!deserializeJson(doc, response) &&
@@ -147,6 +170,8 @@ void cloudSetup() {
         return;
     }
 
+    Serial.print("Free heap before Wi-Fi: ");
+    Serial.println(ESP.getFreeHeap());
     WiFi.mode(WIFI_STA);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
