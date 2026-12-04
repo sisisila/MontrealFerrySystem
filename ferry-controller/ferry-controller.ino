@@ -35,18 +35,22 @@ void OnDataRecv(
     switch (receivedData.command)
     {
     case START_DOCKING:
+        Serial.println("Received START_DOCKING command");
         startAutomatedDocking();
         break;
 
     case DOCKING:
+        Serial.println("Received DOCKING command");
         stopMotors();
         break;
 
     case START_LEAVING:
+        Serial.println("Received START_LEAVING command");
         restoreNormalDriving();
         break;
 
     case DRIVING_MODE:
+        Serial.println("Received DRIVING_MODE command");
         restoreNormalDriving();
         break;
     }
