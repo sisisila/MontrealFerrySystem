@@ -118,7 +118,8 @@ void loop()
     if (millis() - lastPrint >= 2000)
     {
         lastPrint = millis();
-        Serial.println("MAIN LOOP RUNNING");
+        Serial.print("MAIN LOOP RUNNING");
+        printWiFiChannel(" | Channel:");
     }
     cloudLoop();
     navigationLoop();
