@@ -47,7 +47,7 @@ void initializeESPNow()
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
 
-    esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
+    esp_wifi_set_channel(6, WIFI_SECOND_CHAN_NONE);
 
     Serial.print("Receiver MAC: ");
     Serial.println(WiFi.macAddress());
