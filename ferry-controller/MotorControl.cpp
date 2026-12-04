@@ -193,6 +193,5 @@ void startAutomatedDocking()
 
 void restoreNormalDriving()
 {
-    motorSpeed = NORMAL_SPEED;
     updateMovement();
 }
