@@ -12,4 +12,7 @@ void increaseSpeed();
 void decreaseSpeed();
 int getMotorSpeed();
 
+void startAutomatedDocking();
+void restoreNormalDriving();
+
 #endif
