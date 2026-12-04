@@ -21,7 +21,7 @@ typedef struct struct_message
 struct_message receivedData;
 
 void OnDataRecv(
-    const esp_now_recv_info_t *info,
+    const uint8_t *mac,
     const uint8_t *incomingData,
     int len)
 {
@@ -34,7 +34,6 @@ void OnDataRecv(
 
     switch (receivedData.command)
     {
-
     case START_DOCKING:
         startAutomatedDocking();
         break;
