@@ -1,4 +1,3 @@
-
 #include "include/Navigation.h"
 
 #include <Arduino.h>
@@ -41,39 +40,50 @@ bool bluefruitCommand = false;
 
 NavigationCommand currentCommand = NavigationCommand::STOP;
 
-BLEServer* bleServer = nullptr;
-BLECharacteristic* txCharacteristic = nullptr;
+BLEServer *bleServer = nullptr;
+BLECharacteristic *txCharacteristic = nullptr;
 bool bleConnected = false;
 
 // BLE callbacks run separately from the main Arduino loop.
 // Queue commands so navigationLoop processes them safely.
-struct BLEMessage {
+struct BLEMessage
+{
     char text[24];
     bool fromBluefruit;
 };
 
 QueueHandle_t commandQueue = nullptr;
 
-const char* commandToString(NavigationCommand command) {
-    switch (command) {
-        case NavigationCommand::FORWARD: return "FORWARD";
-        case NavigationCommand::BACKWARD: return "BACKWARD";
-        case NavigationCommand::LEFT: return "LEFT";
-        case NavigationCommand::RIGHT: return "RIGHT";
-        default: return "STOP";
+const char *commandToString(NavigationCommand command)
+{
+    switch (command)
+    {
+    case NavigationCommand::FORWARD:
+        return "FORWARD";
+    case NavigationCommand::BACKWARD:
+        return "BACKWARD";
+    case NavigationCommand::LEFT:
+        return "LEFT";
+    case NavigationCommand::RIGHT:
+        return "RIGHT";
+    default:
+        return "STOP";
     }
 }
 
-void sendBLEStatus(const String& message) {
+void sendBLEStatus(const String &message)
+{
     Serial.println(message);
 
-    if (bleConnected && txCharacteristic != nullptr) {
+    if (bleConnected && txCharacteristic != nullptr)
+    {
         txCharacteristic->setValue(message.c_str());
         txCharacteristic->notify();
     }
 }
 
-void setNavigationCommand(NavigationCommand command) {
+void setNavigationCommand(NavigationCommand command)
+{
     currentCommand = command;
 
     setMotorDirection(command);
@@ -82,15 +92,18 @@ void setNavigationCommand(NavigationCommand command) {
     Serial.println(commandToString(currentCommand));
 }
 
-void queueCommand(const char* command, bool fromBluefruit) {
-    if (commandQueue == nullptr) return;
+void queueCommand(const char *command, bool fromBluefruit)
+{
+    if (commandQueue == nullptr)
+        return;
 
     BLEMessage message = {};
     strncpy(message.text, command, sizeof(message.text) - 1);
     message.fromBluefruit = fromBluefruit;
 
     // If the queue is full, fail safe by queuing STOP.
-    if (xQueueSend(commandQueue, &message, 0) != pdTRUE) {
+    if (xQueueSend(commandQueue, &message, 0) != pdTRUE)
+    {
         xQueueReset(commandQueue);
 
         BLEMessage stopMessage = {};
@@ -100,58 +113,65 @@ void queueCommand(const char* command, bool fromBluefruit) {
 }
 
 // BLE receives messages from the phone or computer.
-class ControllerCallbacks : public BLECharacteristicCallbacks {
-    void onWrite(BLECharacteristic* characteristic) override {
+class ControllerCallbacks : public BLECharacteristicCallbacks
+{
+    void onWrite(BLECharacteristic *characteristic) override
+    {
         std::string data = characteristic->getValue();
 
-        if (data.empty()) return;
+        if (data.empty())
+            return;
 
         // Bluefruit Connect controller packets:
         // !B51 = UP pressed
         // !B50 = UP released
         if (data.size() >= 4 &&
             data[0] == '!' &&
-            data[1] == 'B') {
+            data[1] == 'B')
+        {
 
             char button = data[2];
             char action = data[3];
 
-            if (action == '0') {
+            if (action == '0')
+            {
                 // Release any directional button -> STOP
-                if (button >= '5' && button <= '8') {
+                if (button >= '5' && button <= '8')
+                {
                     queueCommand("STOP", true);
                 }
                 return;
             }
 
-            if (action != '1') return;
+            if (action != '1')
+                return;
 
-            
-            switch (button) {
-                case '1':
-                    queueCommand("SPEED_DOWN", true);
-                    break;
-                case '2':
-                    queueCommand("DEPART", true);
-                    break;
-                case '3':
-                    queueCommand("DOCKED", true);
-                    break;
-                case '4':
-                    queueCommand("SPEED_UP", true);
-                    break;
-                case '5':
-                    queueCommand("FORWARD", true);
-                    break;
-                case '6':
-                    queueCommand("BACKWARD", true);
-                    break;
-                case '7':
-                    queueCommand("LEFT", true);
-                    break;
-                case '8':
-                    queueCommand("RIGHT", true);
-                    break;
+            switch (button)
+            {
+            case '1':
+                queueCommand("SPEED_DOWN", true);
+                break;
+            case '2':
+                queueCommand("DEPART", true);
+                break;
+            case '3':
+                queueCommand("DOCKED", true);
+                break;
+            case '4':
+                queueCommand("SPEED_UP", true);
+                break;
+            case '5':
+                queueCommand("FORWARD", true);
+                break;
+            case '6':
+                queueCommand("BACKWARD", true);
+                break;
+            case '7':
+                queueCommand("LEFT", true);
+                break;
+            case '8':
+                queueCommand("RIGHT", true);
+                break;
             }
 
             return;
@@ -167,18 +187,22 @@ class ControllerCallbacks : public BLECharacteristicCallbacks {
     }
 };
 
-class FerryServerCallbacks : public BLEServerCallbacks {
-    void onConnect(BLEServer* server) override {
+class FerryServerCallbacks : public BLEServerCallbacks
+{
+    void onConnect(BLEServer *server) override
+    {
         bleConnected = true;
         Serial.println("BLE client connected!");
     }
 
-    void onDisconnect(BLEServer* server) override {
+    void onDisconnect(BLEServer *server) override
+    {
         bleConnected = false;
         Serial.println("BLE client disconnected!");
 
         // Discard old commands, ensuring STOP is processed.
-        if (commandQueue != nullptr) {
+        if (commandQueue != nullptr)
+        {
             xQueueReset(commandQueue);
             queueCommand("STOP", false);
         }
@@ -187,21 +211,25 @@ class FerryServerCallbacks : public BLEServerCallbacks {
     }
 };
 
-void checkObstacle() {
+void checkObstacle()
+{
     unsigned long now = millis();
 
-    if (now - lastIRReading < IR_INTERVAL) return;
+    if (now - lastIRReading < IR_INTERVAL)
+        return;
     lastIRReading = now;
 
     int sensorValue = analogRead(IR_SENSOR);
 
-    if (!obstacleDetected) {
+    if (!obstacleDetected)
+    {
         if (sensorValue > OBSTACLE_THRESHOLD)
             obstacleSamples++;
         else
             obstacleSamples = 0;
 
-        if (obstacleSamples >= REQUIRED_SAMPLES) {
+        if (obstacleSamples >= REQUIRED_SAMPLES)
+        {
             obstacleDetected = true;
             obstacleSamples = 0;
             clearSamples = 0;
@@ -212,13 +240,16 @@ void checkObstacle() {
             setNavigationCommand(NavigationCommand::STOP);
             sendBLEStatus("STOP: Obstacle detected");
         }
-    } else {
+    }
+    else
+    {
         if (sensorValue < CLEAR_THRESHOLD)
             clearSamples++;
         else
             clearSamples = 0;
 
-        if (clearSamples >= REQUIRED_SAMPLES) {
+        if (clearSamples >= REQUIRED_SAMPLES)
+        {
             obstacleDetected = false;
             clearSamples = 0;
             obstacleSamples = 0;
@@ -229,49 +260,58 @@ void checkObstacle() {
     }
 }
 
-void processCommand(String command, bool fromBluefruit) {
+void processCommand(String command, bool fromBluefruit)
+{
     command.trim();
     command.toUpperCase();
- 
+
     // Request departure authorization once per trip
-    if (command == "DEPART") {
-        if (isDepartureAuthorized()) {
+    if (command == "DEPART")
+    {
+        if (isDepartureAuthorized())
+        {
             sendBLEStatus("Already approved for this trip");
         }
         else if (getDepartureState() ==
-                 DepartureState::CHECKING) {
+                 DepartureState::CHECKING)
+        {
             sendBLEStatus("Departure check in progress");
         }
-        else if (requestDepartureCheck()) {
+        else if (requestDepartureCheck())
+        {
             sendBLEStatus("Checking departure safety...");
         }
-        else {
+        else
+        {
             sendBLEStatus("ERROR: Cannot start safety check");
         }
         return;
     }
-    
+
     // Operator confirms arrival at the dock
-    if (command == "DOCKED") {
+    if (command == "DOCKED")
+    {
         setNavigationCommand(NavigationCommand::STOP);
         bluefruitCommand = false;
-    
+
         resetDepartureCheck();
-    
+
         sendBLEStatus("Docked: Movement locked");
         return;
     }
 
-
-    if (command == "HB") {
+    if (command == "HB")
+    {
         if (currentCommand != NavigationCommand::STOP &&
-            !bluefruitCommand) {
+            !bluefruitCommand)
+        {
             lastKeepalive = millis();
         }
         return;
     }
 
-    if (command == "STOP") {
+    if (command == "STOP")
+    {
         setNavigationCommand(NavigationCommand::STOP);
         bluefruitCommand = false;
         sendBLEStatus("ACK: STOP");
@@ -279,8 +319,10 @@ void processCommand(String command, bool fromBluefruit) {
     }
 
     // SPEED OPTIONS
-    if (command == "+" || command == "SPEED_UP") {
-        if (!isDepartureAuthorized() || obstacleDetected) {
+    if (command == "+" || command == "SPEED_UP")
+    {
+        if (!isDepartureAuthorized() || obstacleDetected)
+        {
             sendBLEStatus("ERROR: Speed increase blocked");
             return;
         }
@@ -288,18 +330,17 @@ void processCommand(String command, bool fromBluefruit) {
         increaseSpeed();
 
         sendBLEStatus(
-            String("PWM: ") + getMotorSpeed()
-        );
+            String("PWM: ") + getMotorSpeed());
 
         return;
     }
 
-    if (command == "-" || command == "SPEED_DOWN") {
+    if (command == "-" || command == "SPEED_DOWN")
+    {
         decreaseSpeed();
 
         sendBLEStatus(
-            String("PWM: ") + getMotorSpeed()
-        );
+            String("PWM: ") + getMotorSpeed());
 
         return;
     }
@@ -314,21 +355,23 @@ void processCommand(String command, bool fromBluefruit) {
         newCommand = NavigationCommand::LEFT;
     else if (command == "RIGHT")
         newCommand = NavigationCommand::RIGHT;
-    else {
+    else
+    {
         sendBLEStatus("ERROR: Unknown command");
         return;
     }
-  
+
     // Reject movement until Flask approves departure.
-    if (!isDepartureAuthorized()) {
+    if (!isDepartureAuthorized())
+    {
         setNavigationCommand(NavigationCommand::STOP);
         sendBLEStatus(
-            "ERROR: Departure not authorized"
-        );
+            "ERROR: Departure not authorized");
         return;
     }
 
-    if (obstacleDetected) {
+    if (obstacleDetected)
+    {
         setNavigationCommand(NavigationCommand::STOP);
         sendBLEStatus("ERROR: Obstacle detected");
         return;
@@ -341,7 +384,8 @@ void processCommand(String command, bool fromBluefruit) {
     sendBLEStatus("ACK: " + command);
 }
 
-void navigationSetup() {
+void navigationSetup()
+{
     pinMode(IR_SENSOR, INPUT);
     analogReadResolution(12);
 
@@ -351,7 +395,8 @@ void navigationSetup() {
 
     commandQueue = xQueueCreate(16, sizeof(BLEMessage));
 
-    if (commandQueue == nullptr) {
+    if (commandQueue == nullptr)
+    {
         Serial.println("ERROR: BLE command queue failed!");
         return;
     }
@@ -361,29 +406,27 @@ void navigationSetup() {
     bleServer = BLEDevice::createServer();
     bleServer->setCallbacks(new FerryServerCallbacks());
 
-    BLEService* service =
+    BLEService *service =
         bleServer->createService(SERVICE_UUID);
 
-    BLECharacteristic* rx =
+    BLECharacteristic *rx =
         service->createCharacteristic(
             RX_UUID,
             BLECharacteristic::PROPERTY_WRITE |
-            BLECharacteristic::PROPERTY_WRITE_NR
-        );
+                BLECharacteristic::PROPERTY_WRITE_NR);
 
     rx->setCallbacks(new ControllerCallbacks());
 
     txCharacteristic =
         service->createCharacteristic(
             TX_UUID,
-            BLECharacteristic::PROPERTY_NOTIFY
-        );
+            BLECharacteristic::PROPERTY_NOTIFY);
 
     txCharacteristic->addDescriptor(new BLE2902());
 
     service->start();
 
-    BLEAdvertising* advertising =
+    BLEAdvertising *advertising =
         BLEDevice::getAdvertising();
 
     advertising->addServiceUUID(SERVICE_UUID);
@@ -395,65 +438,73 @@ void navigationSetup() {
     Serial.println("Current state: STOP");
 }
 
-void navigationLoop() {
+void navigationLoop()
+{
     checkObstacle();
 
-    
     // Track changes to cloud authorization.
     static DepartureState previousState =
         DepartureState::DOCKED;
-    
+
     DepartureState state = getDepartureState();
-    
-    if (state != previousState) {
+
+    if (state != previousState)
+    {
         previousState = state;
-    
-        if (state == DepartureState::APPROVED) {
+
+        if (state == DepartureState::APPROVED)
+        {
             sendBLEStatus("Departure APPROVED");
         }
-        else if (state == DepartureState::DENIED) {
+        else if (state == DepartureState::DENIED)
+        {
             setNavigationCommand(NavigationCommand::STOP);
             sendBLEStatus("Departure DENIED");
         }
-        else if (state == DepartureState::ERROR) {
+        else if (state == DepartureState::ERROR)
+        {
             setNavigationCommand(NavigationCommand::STOP);
             sendBLEStatus("Departure check FAILED");
         }
     }
-    
+
     // Additional safeguard against movement without approval.
     if (!isDepartureAuthorized() &&
-        currentCommand != NavigationCommand::STOP) {
+        currentCommand != NavigationCommand::STOP)
+    {
         setNavigationCommand(NavigationCommand::STOP);
     }
 
-
-    if (commandQueue == nullptr) return;
+    if (commandQueue == nullptr)
+        return;
 
     // Consume pending BLE commands.
     BLEMessage message;
 
-    while (xQueueReceive(commandQueue, &message, 0) == pdTRUE) {
+    while (xQueueReceive(commandQueue, &message, 0) == pdTRUE)
+    {
         processCommand(
             String(message.text),
-            message.fromBluefruit
-        );
+            message.fromBluefruit);
     }
 
     // Stop navigation if commands/heartbeats stop arriving.
-    if (currentCommand != NavigationCommand::STOP) {
+    if (currentCommand != NavigationCommand::STOP)
+    {
         unsigned long timeout =
             bluefruitCommand
                 ? BLUEFRUIT_TIMEOUT
                 : COMMAND_TIMEOUT;
 
-        if (millis() - lastKeepalive > timeout) {
+        if (millis() - lastKeepalive > timeout)
+        {
             setNavigationCommand(NavigationCommand::STOP);
             sendBLEStatus("STOP: Communication timeout");
         }
     }
 }
 
-NavigationCommand getNavigationCommand() {
+NavigationCommand getNavigationCommand()
+{
     return currentCommand;
 }

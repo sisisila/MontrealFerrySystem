@@ -113,6 +113,13 @@ void setup()
 
 void loop()
 {
+    static unsigned long lastPrint = 0;
+
+    if (millis() - lastPrint >= 2000)
+    {
+        lastPrint = millis();
+        Serial.println("MAIN LOOP RUNNING");
+    }
     cloudLoop();
     navigationLoop();
 }
