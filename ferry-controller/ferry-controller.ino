@@ -75,6 +75,17 @@ void initializeESPNow()
     }
 }
 
+void printWiFiChannel(const char *message)
+{
+    uint8_t primaryChannel;
+    wifi_second_chan_t secondaryChannel;
+
+    esp_wifi_get_channel(&primaryChannel, &secondaryChannel);
+
+    Serial.print(message);
+    Serial.println(primaryChannel);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -84,12 +95,17 @@ void setup()
 
     delay(1000);
 
+    printWiFiChannel("Channel before cloud setup: ");
+
     Serial.println("\n=== FERRY STARTUP ===");
 
     Serial.print("Reset reason: ");
     Serial.println((int)esp_reset_reason());
 
     cloudSetup();
+
+    printWiFiChannel("Channel after cloud setup: ");
+
     navigationSetup();
 
     Serial.println("=== SETUP COMPLETE ===");
