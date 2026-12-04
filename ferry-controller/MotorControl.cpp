@@ -11,7 +11,8 @@ const int IN4 = 14;
 
 // Speed settings
 static int motorSpeed = 150;
-const int speedStep = 25;
+static const int slowSpeed = 90;
+static const int speedStep = 25;
 
 static NavigationCommand direction =
     NavigationCommand::STOP;
@@ -21,7 +22,8 @@ static NavigationCommand lastDrivenDirection =
 
 static unsigned long stoppedAt = 0;
 
-static void moveForward() {
+static void moveForward()
+{
     analogWrite(IN2, 0);
     analogWrite(IN4, 0);
 
@@ -29,7 +31,8 @@ static void moveForward() {
     analogWrite(IN3, motorSpeed);
 }
 
-static void moveBackward() {
+static void moveBackward()
+{
     analogWrite(IN1, 0);
     analogWrite(IN3, 0);
 
@@ -37,7 +40,8 @@ static void moveBackward() {
     analogWrite(IN4, motorSpeed);
 }
 
-static void turnLeft() {
+static void turnLeft()
+{
     analogWrite(IN2, 0);
     analogWrite(IN3, 0);
 
@@ -45,7 +49,8 @@ static void turnLeft() {
     analogWrite(IN4, motorSpeed);
 }
 
-static void turnRight() {
+static void turnRight()
+{
     analogWrite(IN1, 0);
     analogWrite(IN4, 0);
 
@@ -53,13 +58,15 @@ static void turnRight() {
     analogWrite(IN3, motorSpeed);
 }
 
-void stopMotors() {
+void stopMotors()
+{
     analogWrite(IN1, 0);
     analogWrite(IN2, 0);
     analogWrite(IN3, 0);
     analogWrite(IN4, 0);
 
-    if (direction != NavigationCommand::STOP) {
+    if (direction != NavigationCommand::STOP)
+    {
         stoppedAt = millis();
     }
 
@@ -68,7 +75,8 @@ void stopMotors() {
     Serial.println("MOTOR: STOP");
 }
 
-void motorSetup() {
+void motorSetup()
+{
     pinMode(IN1, OUTPUT);
     pinMode(IN2, OUTPUT);
     pinMode(IN3, OUTPUT);
@@ -79,50 +87,57 @@ void motorSetup() {
     Serial.println("Motor controller initialized");
 }
 
-static void updateMovement() {
-    switch (direction) {
-        case NavigationCommand::FORWARD:
-            moveForward();
-            Serial.println("MOTOR: FORWARD");
-            break;
+static void updateMovement()
+{
+    switch (direction)
+    {
+    case NavigationCommand::FORWARD:
+        moveForward();
+        Serial.println("MOTOR: FORWARD");
+        break;
 
-        case NavigationCommand::BACKWARD:
-            moveBackward();
-            Serial.println("MOTOR: BACKWARD");
-            break;
+    case NavigationCommand::BACKWARD:
+        moveBackward();
+        Serial.println("MOTOR: BACKWARD");
+        break;
 
-        case NavigationCommand::LEFT:
-            turnLeft();
-            Serial.println("MOTOR: LEFT");
-            break;
+    case NavigationCommand::LEFT:
+        turnLeft();
+        Serial.println("MOTOR: LEFT");
+        break;
 
-        case NavigationCommand::RIGHT:
-            turnRight();
-            Serial.println("MOTOR: RIGHT");
-            break;
+    case NavigationCommand::RIGHT:
+        turnRight();
+        Serial.println("MOTOR: RIGHT");
+        break;
 
-        case NavigationCommand::STOP:
-            stopMotors();
-            break;
+    case NavigationCommand::STOP:
+        stopMotors();
+        break;
     }
 }
 
-void setMotorDirection(NavigationCommand command) {
-    if (command == NavigationCommand::STOP) {
+void setMotorDirection(NavigationCommand command)
+{
+    if (command == NavigationCommand::STOP)
+    {
         stopMotors();
         return;
     }
 
-    if (direction != command) {
+    if (direction != command)
+    {
         stopMotors();
 
         // Brief protection when changing motor direction.
         if (lastDrivenDirection != NavigationCommand::STOP &&
-            lastDrivenDirection != command) {
+            lastDrivenDirection != command)
+        {
 
             unsigned long elapsed = millis() - stoppedAt;
 
-            if (elapsed < 100) {
+            if (elapsed < 100)
+            {
                 delay(100 - elapsed);
             }
         }
@@ -137,16 +152,47 @@ void setMotorDirection(NavigationCommand command) {
     Serial.println(motorSpeed);
 }
 
-void increaseSpeed() {
+void increaseSpeed()
+{
     motorSpeed = min(motorSpeed + speedStep, 255);
     updateMovement();
 }
 
-void decreaseSpeed() {
+void decreaseSpeed()
+{
     motorSpeed = max(motorSpeed - speedStep, 0);
     updateMovement();
 }
 
-int getMotorSpeed() {
+int getMotorSpeed()
+{
     return motorSpeed;
+}
+
+void startAutomatedDocking()
+{
+    // Gradually reduce speed
+    while (motorSpeed > slowSpeed)
+    {
+        motorSpeed -= 5;
+
+        if (motorSpeed < slowSpeed)
+        {
+            motorSpeed = slowSpeed;
+        }
+
+        // Turn left at the updated speed
+        direction = NavigationCommand::LEFT;
+        updateMovement();
+
+        delay(200);
+    }
+
+    Serial.println("Boat reached docking speed");
+}
+
+void restoreNormalDriving()
+{
+    motorSpeed = NORMAL_SPEED;
+    updateMovement();
 }
