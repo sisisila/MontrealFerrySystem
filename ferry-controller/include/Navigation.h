@@ -17,6 +17,6 @@ void navigationSetup();
 void navigationLoop();
 
 NavigationCommand getNavigationCommand();
-void processDockingCommand(int command)
+void processDockingCommand(int command);
 
 #endif
