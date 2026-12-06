@@ -16,7 +16,7 @@ typedef struct
 } Message;
 
 // Called when a message arrives from the docking ESP32
-void OnDataRecv(const esp_now_recv_info_t *recv_info,
+void OnDataRecv(const uint8_t *mac,
                 const uint8_t *incomingData,
                 int len)
 {
