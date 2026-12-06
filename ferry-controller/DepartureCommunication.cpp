@@ -4,8 +4,7 @@
 #include <esp_wifi.h>
 
 #include "include/DepartureCommunication.h"
-
-#define DEPARTURE_APPROVED 4
+#include "include/Navigation.h"
 
 // Broadcast address: sends to all ESP-NOW devices on the channel
 uint8_t broadcastAddress[] = {
@@ -16,25 +15,71 @@ typedef struct
     int command;
 } Message;
 
+// Called when a message arrives from the docking ESP32
+void OnDataRecv(const esp_now_recv_info_t *recv_info,
+                const uint8_t *incomingData,
+                int len)
+{
+    if (incomingData == nullptr || len != sizeof(Message))
+        return;
+
+    if (dockingCommandQueue == nullptr)
+        return;
+
+    Message receivedMessage;
+    memcpy(&receivedMessage, incomingData, sizeof(receivedMessage));
+
+    int command = receivedMessage.command;
+
+    if (command == START_DOCKING ||
+        command == DOCKING ||
+        command == DRIVING_MODE)
+    {
+        // Queue the command for navigationLoop() to process.
+        xQueueSend(dockingCommandQueue, &command, 0);
+    }
+}
+
+bool getNextDockingCommand(int &command)
+{
+    if (dockingCommandQueue == nullptr)
+        return false;
+
+    return xQueueReceive(
+               dockingCommandQueue,
+               &command,
+               0) == pdTRUE;
+}
+
 void departureCommunicationSetup()
 {
-    // Wi-Fi should already be initialized by cloudSetup()
+    // Create the queue once during setup, not inside the callback.
+    dockingCommandQueue = xQueueCreate(5, sizeof(int));
+
+    if (dockingCommandQueue == nullptr)
+    {
+        Serial.println("ERROR: Docking command queue failed");
+        return;
+    }
+
+    // Wi-Fi should already be initialized by cloudSetup().
     if (esp_now_init() != ESP_OK)
     {
         Serial.println("ERROR: ESP-NOW initialization failed");
         return;
     }
 
+    esp_now_register_recv_cb(OnDataRecv);
+
+    // Add the broadcast peer so this ESP32 can send approval messages.
     esp_now_peer_info_t peerInfo = {};
     memcpy(peerInfo.peer_addr, broadcastAddress, 6);
-
-    // Use the ESP32's current Wi-Fi channel (channel 6)
-    peerInfo.channel = 0;
+    peerInfo.channel = 0; // Use the current Wi-Fi channel.
     peerInfo.encrypt = false;
 
     if (esp_now_add_peer(&peerInfo) != ESP_OK)
     {
-        Serial.println("ERROR: Failed to add ESP-NOW broadcast peer");
+        Serial.println("ERROR: Failed to add broadcast peer");
         return;
     }
 
@@ -58,7 +103,7 @@ void sendDepartureApproval()
 
     if (result == ESP_OK)
     {
-        Serial.println("ESP-NOW: DEPARTURE_APPROVED broadcast queued");
+        Serial.println("ESP-NOW: Departure approval queued");
     }
     else
     {

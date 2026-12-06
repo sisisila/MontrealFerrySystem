@@ -4,7 +4,8 @@
 
 #include <Arduino.h>
 
-enum class NavigationCommand {
+enum class NavigationCommand
+{
     STOP,
     FORWARD,
     BACKWARD,
@@ -16,5 +17,6 @@ void navigationSetup();
 void navigationLoop();
 
 NavigationCommand getNavigationCommand();
+void processDockingCommand(int command)
 
 #endif

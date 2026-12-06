@@ -42,9 +42,14 @@ bool bluefruitCommand = false;
 
 NavigationCommand currentCommand = NavigationCommand::STOP;
 
+bool dockingMode = false;
+int speedBeforeDocking = 150;
+
 BLEServer *bleServer = nullptr;
 BLECharacteristic *txCharacteristic = nullptr;
 bool bleConnected = false;
+
+void processDockingCommand(int command);
 
 // BLE callbacks run separately from the main Arduino loop.
 // Queue commands so navigationLoop processes them safely.
@@ -319,6 +324,11 @@ void processCommand(String command, bool fromBluefruit)
         sendBLEStatus("ACK: STOP");
         return;
     }
+    if (dockingMode)
+    {
+        sendBLEStatus("Manual control disabled during docking");
+        return;
+    }
 
     // SPEED OPTIONS
     if (command == "+" || command == "SPEED_UP")
@@ -442,6 +452,17 @@ void navigationSetup()
 
 void navigationLoop()
 {
+    // Process commands received from the docking ESP32.
+    int dockingCommand;
+
+    while (getNextDockingCommand(dockingCommand))
+    {
+        Serial.print("ESP-NOW docking command received: ");
+        Serial.println(dockingCommand);
+
+        processDockingCommand(dockingCommand);
+    }
+
     checkObstacle();
 
     // Track changes to cloud authorization.
@@ -473,7 +494,7 @@ void navigationLoop()
 
     // Additional safeguard against movement without approval.
     if (!isDepartureAuthorized() &&
-        currentCommand != NavigationCommand::STOP)
+        currentCommand != NavigationCommand::STOP && !dockingMode)
     {
         setNavigationCommand(NavigationCommand::STOP);
     }
@@ -492,7 +513,7 @@ void navigationLoop()
     }
 
     // Stop navigation if commands/heartbeats stop arriving.
-    if (currentCommand != NavigationCommand::STOP)
+    if (currentCommand != NavigationCommand::STOP && !dockingMode)
     {
         unsigned long timeout =
             bluefruitCommand
@@ -510,4 +531,42 @@ void navigationLoop()
 NavigationCommand getNavigationCommand()
 {
     return currentCommand;
+}
+
+void processDockingCommand(int command)
+{
+    switch (command)
+    {
+    case START_DOCKING:
+        if (!dockingMode)
+        {
+            dockingMode = true;
+            speedBeforeDocking = getMotorSpeed();
+        }
+
+        // Reduce speed while approaching the dock.
+        decreaseSpeed();
+
+        sendBLEStatus("Docking started");
+        break;
+
+    case DOCKING:
+        dockingMode = true;
+
+        // Stop the motors and allow the boat to drift.
+        setNavigationCommand(NavigationCommand::STOP);
+
+        sendBLEStatus("Parking: Motors stopped");
+        break;
+
+    case DRIVING_MODE:
+        if (dockingMode)
+        {
+            setMotorSpeed(speedBeforeDocking);
+            dockingMode = false;
+        }
+
+        sendBLEStatus("Docking mode disabled");
+        break;
+    }
 }
