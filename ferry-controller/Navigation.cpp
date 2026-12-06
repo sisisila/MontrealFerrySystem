@@ -562,7 +562,6 @@ void processDockingCommand(int command)
     case DRIVING_MODE:
         if (dockingMode)
         {
-            setMotorSpeed(speedBeforeDocking);
             dockingMode = false;
         }
 
