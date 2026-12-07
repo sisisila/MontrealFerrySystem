@@ -9,6 +9,8 @@
 #include <freertos/queue.h>
 #include <new>
 #include <WiFiClientSecure.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
 
 #include "include/CloudCommunication.h"
 #include "include/Secrets.h"
@@ -203,12 +205,16 @@ void cloudSetup()
 
     if (WiFi.status() == WL_CONNECTED)
     {
+        WiFi.setSleep(false);
         Serial.println("Wi-Fi connected!");
         Serial.println(WiFi.localIP());
     }
     else
     {
         Serial.println("Wi-Fi unavailable");
+        esp_wifi_set_promiscuous(true);
+        esp_wifi_set_channel(6, WIFI_SECOND_CHAN_NONE);
+        esp_wifi_set_promiscuous(false);
     }
 
     Serial.println("Departure authorization: LOCKED");

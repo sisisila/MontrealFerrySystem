@@ -20,6 +20,7 @@ void OnDataRecv(const uint8_t *mac,
                 const uint8_t *incomingData,
                 int len)
 {
+    Serial.printf("ESP-NOW RX: len=%d\n", len);
     if (incomingData == nullptr || len != sizeof(Message))
         return;
 
