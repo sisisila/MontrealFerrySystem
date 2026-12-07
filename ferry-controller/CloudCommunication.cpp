@@ -43,6 +43,114 @@ namespace
 
     QueueHandle_t resultQueue = nullptr;
 
+    void pinEspNowChannel()
+    {
+        esp_wifi_set_promiscuous(true);
+        esp_wifi_set_channel(6, WIFI_SECOND_CHAN_NONE);
+        esp_wifi_set_promiscuous(false);
+    }
+
+    bool connectWiFi(uint32_t timeoutMs)
+    {
+        WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+        uint32_t start = millis();
+        while (WiFi.status() != WL_CONNECTED &&
+               millis() - start < timeoutMs)
+        {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        return WiFi.status() == WL_CONNECTED;
+    }
+
+    void releaseWiFi()
+    {
+        WiFi.disconnect(false, false);
+        vTaskDelay(pdMS_TO_TICKS(200));
+        pinEspNowChannel();
+    }
+
+    void doHttpCheck(CheckResult &result, float temperature, float humidity)
+    {
+        Serial.print("Free heap before HTTPS: ");
+        Serial.println(ESP.getFreeHeap());
+
+        WiFiClientSecure client;
+        client.setInsecure();
+
+        HTTPClient http;
+        http.setConnectTimeout(3000);
+        http.setTimeout(3000);
+
+        if (!http.begin(client, SERVER_URL))
+        {
+            snprintf(result.reason, sizeof(result.reason),
+                     "HTTP initialization failed");
+            return;
+        }
+
+        http.addHeader("Content-Type", "application/json");
+
+        StaticJsonDocument<256> payload;
+        payload["current_dock"] = "dock_1";
+        payload["temperature"] = temperature;
+        payload["humidity"] = humidity;
+        payload["battery"] = 85;
+
+        String body;
+        serializeJson(payload, body);
+
+        Serial.println("Departure safety check:");
+        Serial.println(body);
+
+        int code = http.POST(body);
+        result.httpStatus = code;
+
+        Serial.print("HTTP status: ");
+        Serial.println(code);
+
+        String response = "";
+        if (code > 0)
+        {
+            response = http.getString();
+            Serial.println("Server response:");
+            Serial.println(response);
+        }
+        else
+        {
+            Serial.print("HTTP error: ");
+            Serial.println(http.errorToString(code));
+        }
+
+        if (code == 200)
+        {
+            DynamicJsonDocument doc(512);
+
+            if (!deserializeJson(doc, response) &&
+                doc["departure_authorized"].is<bool>())
+            {
+                result.success = true;
+                result.approved = doc["departure_authorized"].as<bool>();
+
+                String reason = doc["reason"] | "No reason given";
+                snprintf(result.reason, sizeof(result.reason),
+                         "%s", reason.c_str());
+            }
+            else
+            {
+                snprintf(result.reason, sizeof(result.reason),
+                         "Invalid server response");
+            }
+        }
+        else
+        {
+            snprintf(result.reason, sizeof(result.reason),
+                     "HTTP status: %d", code);
+        }
+
+        http.end();
+    } // client and http are destroyed here, before Wi-Fi is released
+
     void departureTask(void *argument)
     {
         uint32_t generation = *(uint32_t *)argument;
@@ -60,107 +168,23 @@ namespace
             snprintf(result.reason, sizeof(result.reason),
                      "DHT11 reading failed");
         }
-        else if (WiFi.status() != WL_CONNECTED)
-        {
-            snprintf(result.reason, sizeof(result.reason),
-                     "Wi-Fi unavailable");
-        }
         else
         {
-            Serial.print("Free heap before HTTPS: ");
-            Serial.println(ESP.getFreeHeap());
-            WiFiClientSecure client;
-            client.setInsecure();
-
-            HTTPClient http;
-
-            http.setConnectTimeout(3000);
-            http.setTimeout(3000);
-
-            if (http.begin(client, SERVER_URL))
+            if (connectWiFi(10000))
             {
-                http.addHeader(
-                    "Content-Type", "application/json");
-
-                StaticJsonDocument<256> payload;
-                payload["current_dock"] = "dock_1";
-                payload["temperature"] = temperature;
-                payload["humidity"] = humidity;
-                payload["battery"] = 85;
-
-                String body;
-                serializeJson(payload, body);
-
-                Serial.println("Departure safety check:");
-                Serial.println(body);
-
-                int code = http.POST(body);
-                result.httpStatus = code;
-
-                Serial.print("HTTP status: ");
-                Serial.println(code);
-
-                String response = "";
-
-                if (code > 0)
-                {
-                    response = http.getString();
-
-                    Serial.println("Server response:");
-                    Serial.println(response);
-                }
-                else
-                {
-                    Serial.print("HTTP error: ");
-                    Serial.println(http.errorToString(code));
-                }
-
-                if (code == 200)
-                {
-                    DynamicJsonDocument doc(512);
-
-                    if (!deserializeJson(doc, response) &&
-                        doc["departure_authorized"].is<bool>())
-                    {
-
-                        result.success = true;
-                        result.approved =
-                            doc["departure_authorized"].as<bool>();
-
-                        String reason =
-                            doc["reason"] | "No reason given";
-
-                        snprintf(
-                            result.reason,
-                            sizeof(result.reason),
-                            "%s",
-                            reason.c_str());
-                    }
-                    else
-                    {
-                        snprintf(
-                            result.reason,
-                            sizeof(result.reason),
-                            "Invalid server response");
-                    }
-                }
-                else
-                {
-                    snprintf(
-                        result.reason,
-                        sizeof(result.reason),
-                        "HTTP status: %d", code);
-                }
-
-                http.end();
+                doHttpCheck(result, temperature, humidity);
             }
             else
             {
-                snprintf(
-                    result.reason,
-                    sizeof(result.reason),
-                    "HTTP initialization failed");
+                snprintf(result.reason, sizeof(result.reason),
+                         "Wi-Fi unavailable");
             }
+
+            // Always return to the ESP-NOW channel, success or not.
+            releaseWiFi();
+
+            Serial.print("Free heap after release: ");
+            Serial.println(ESP.getFreeHeap());
         }
 
         if (resultQueue != nullptr)
@@ -170,7 +194,7 @@ namespace
 
         vTaskDelete(nullptr);
     }
-}
+} // end of anonymous namespace
 
 void cloudSetup()
 {
@@ -180,53 +204,30 @@ void cloudSetup()
     Serial.println("DHT11 initialized");
 
     resultQueue = xQueueCreate(1, sizeof(CheckResult));
-
     if (resultQueue == nullptr)
     {
         Serial.println("Cloud result queue failed!");
         return;
     }
 
-    Serial.print("Free heap before Wi-Fi: ");
-    Serial.println(ESP.getFreeHeap());
     WiFi.mode(WIFI_STA);
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    WiFi.setAutoReconnect(false);
+    WiFi.persistent(false);
+    WiFi.disconnect(false, false);
+    delay(100);
+    pinEspNowChannel();
 
-    unsigned long start = millis();
-
-    while (WiFi.status() != WL_CONNECTED &&
-           millis() - start < 15000)
-    {
-        delay(500);
-        Serial.print(".");
-    }
-
-    Serial.println();
-
-    if (WiFi.status() == WL_CONNECTED)
-    {
-        WiFi.setSleep(false);
-        Serial.println("Wi-Fi connected!");
-        Serial.println(WiFi.localIP());
-    }
-    else
-    {
-        Serial.println("Wi-Fi unavailable");
-        esp_wifi_set_promiscuous(true);
-        esp_wifi_set_channel(6, WIFI_SECOND_CHAN_NONE);
-        esp_wifi_set_promiscuous(false);
-    }
-
+    Serial.print("Free heap after cloud setup: ");
+    Serial.println(ESP.getFreeHeap());
+    Serial.println("Wi-Fi idle (connects only for departure checks)");
     Serial.println("Departure authorization: LOCKED");
 }
 
 bool requestDepartureCheck()
 {
-    // Already approved for this trip.
     if (departureState == DepartureState::APPROVED)
         return false;
 
-    // Prevent duplicate or overlapping requests.
     if (departureState == DepartureState::CHECKING ||
         requestInFlight || resultQueue == nullptr)
         return false;
@@ -246,12 +247,7 @@ bool requestDepartureCheck()
     requestInFlight = true;
 
     BaseType_t created = xTaskCreate(
-        departureTask,
-        "DepartureCheck",
-        8192,
-        generation,
-        1,
-        nullptr);
+        departureTask, "DepartureCheck", 10240, generation, 1, nullptr);
 
     if (created != pdPASS)
     {
@@ -276,8 +272,6 @@ void cloudLoop()
     {
         requestInFlight = false;
 
-        // Ignore a result if the ferry was marked docked
-        // while its HTTP request was running.
         if (result.generation != requestGeneration ||
             departureState != DepartureState::CHECKING)
             return;
@@ -305,7 +299,6 @@ void cloudLoop()
 
 void resetDepartureCheck()
 {
-    // Invalidate any pending server response.
     requestGeneration++;
     departureState = DepartureState::DOCKED;
 

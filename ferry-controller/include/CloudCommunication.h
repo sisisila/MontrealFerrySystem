@@ -2,7 +2,8 @@
 #ifndef CLOUD_COMMUNICATION_H
 #define CLOUD_COMMUNICATION_H
 
-enum class DepartureState {
+enum class DepartureState
+{
     DOCKED,
     CHECKING,
     APPROVED,
