@@ -3,6 +3,10 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <cstring>
+
 #include "include/DepartureCommunication.h"
 #include "include/Navigation.h"
 
@@ -10,13 +14,15 @@
 uint8_t broadcastAddress[] = {
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
+QueueHandle_t dockingCommandQueue = nullptr;
+
 typedef struct
 {
     int command;
 } Message;
 
 // Called when a message arrives from the docking ESP32
-void OnDataRecv(const uint8_t *mac,
+void OnDataRecv(const esp_now_recv_info_t *recv_info,
                 const uint8_t *incomingData,
                 int len)
 {
