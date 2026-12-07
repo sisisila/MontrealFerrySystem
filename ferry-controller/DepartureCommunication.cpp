@@ -22,9 +22,8 @@ typedef struct
 } Message;
 
 // Called when a message arrives from the docking ESP32
-void OnDataRecv(const esp_now_recv_info_t *recv_info,
-                const uint8_t *incomingData,
-                int len)
+void OnDataRecv(const uint8_t *mac,
+                const uint8_t *incomingData, int len)
 {
     Serial.printf("ESP-NOW RX: len=%d\n", len);
     if (incomingData == nullptr || len != sizeof(Message))
