@@ -1,5 +1,5 @@
 # Montreal Ferry System
-Term project for SOEN 422 Embedded Systems presented to Professor Alexis Yanez.
+Term project for SOEN 422 Embedded Systems.
 
 ## Project Overview
 This miniature ferry and docking system aims to provide a possible solution to the overbearing traffic caused by people travelling from Greater Montréal to Montréal. By taking maritime routes over bridges and public transport, a weight could be taken off from the city's road-based transportation.   
@@ -12,7 +12,9 @@ The solution is presented in three parts: 1) a remote-controlled ferry with obst
 | Sila | Ben Khelifa | 40317881 |
 | Sag Sesen | Elif | 40283343 |
 
-## Setup
+## Setup & Running
+There are 2 .ino files, each running on a different ESP32. Like their names say, `automated-docking.ino` must compile on the side and contains the message-sending logic during docking, while `ferry-controller.ino` runs on the ferry itself and unifies the logic for controlling the motors, deploying the web-server and receiving messages from the docking system. 
+
 ### Create environment:
 ```
 python -m venv .venv
