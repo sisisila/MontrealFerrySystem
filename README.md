@@ -13,7 +13,8 @@ The solution is presented in three parts: 1) a remote-controlled ferry with obst
 | Sag Sesen | Elif | 40283343 |
 
 ## Setup & Running
-There are 2 .ino files, each running on a different ESP32. Like their names say, `automated-docking.ino` must compile on the side and contains the message-sending logic during docking, while `ferry-controller.ino` runs on the ferry itself and unifies the logic for controlling the motors, deploying the web-server and receiving messages from the docking system. 
+There are 2 .ino files, each running on a different ESP32. Like their names say, `automated-docking.ino` must compile on the side and contains the message-sending logic during docking, while `ferry-controller.ino` runs on the ferry itself and unifies the logic for controlling the motors, deploying the web-server and receiving messages from the docking system.   
+The entirety of the functionality resides on the branch called `docking`, as not everything has been merged to the main branch.
 
 ### Create environment:
 ```
