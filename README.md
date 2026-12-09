@@ -17,32 +17,16 @@ The solution is presented in three parts: 1) a remote-controlled ferry with obst
 There are 2 .ino files, each running on a different ESP32. Like their names say, `automated-docking.ino` must compile on the side and contains the message-sending logic during docking, while `ferry-controller.ino` runs on the ferry itself and unifies the logic for controlling the motors, deploying the web-server and receiving messages from the docking system.   
 The entirety of the functionality resides on the branch called `docking`, as not everything has been merged to the main branch.
 
-### Create environment:
-```
-python -m venv .venv
-```
+## Devices
+### ESP32 1
+- Connects to bluetooth by phone with BLE
+- '1' and '4' are used to control speed
+- When '2' is pressed connect to the webserver with WiFi to send temperature and humidity sensor information and perform safety check
+- '3' is for locking the motors and preps the system for sending safety check again
+- Up, down, left and right lets you control the propellors to move whichever way
+- Performs obstacle detection with IR sensor
 
-### Go into environment:
-```
-source .venv/Scripts/activate
-```
-
-### Update requirements:
-```
-pip freeze > requirements.txt
-```
-
-### Run main app which is the web server:
-```
-python app.py
-```
-
-### Run simulation of esp32 receiving requests and sending them to web server:
-```
-python simulate_esp32.py
-```
-
-### Run dummy bluetooth controller:
-```
-python bluetooth_controller.py
-```
+### ESP32 2
+- Connects to ESP32 1 using ESP-NOW
+- When the boat gets close to the IR sensor connected to it, it sends a signal to ESP32 to activate docking
+- LEDs light up correspondingly according to how close it gets
